@@ -119,6 +119,7 @@ button{-webkit-tap-highlight-color:transparent}#salvar,#expb{padding:8px 12px;fo
 .tom{display:flex;align-items:center;gap:8px}.tom span{font-weight:800}.tom select{flex:1;min-width:0;font:inherit;font-weight:700;color:var(--fg);background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:8px}
 .modos{display:flex;gap:8px}.modos button{flex:1}.at.off .dials,.at.off .tom{opacity:.4}.at .dial b{font-size:11px}
 .dials.tres{grid-template-columns:repeat(3,minmax(0,1fr))}.tom input{flex:1;min-width:0;font:inherit;font-weight:800;text-align:center;color:var(--fg);background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:8px}
+.salas{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}.salas button{padding:9px 2px;font-size:12px}
 </style>
 <main>
 <div class="row">
@@ -144,7 +145,7 @@ button{-webkit-tap-highlight-color:transparent}#salvar,#expb{padding:8px 12px;fo
 const $=i=>document.getElementById(i);
 const PAL=["#ff5a46","#3ecf8e","#f5b63c","#a78bfa","#2dd4bf","#f472b6","#a3e635","#fb923c"];
 const pick=list=>{const free=PAL.filter(c=>!list.some(t=>t.col===c)),lastC=(list.filter(t=>t.col).pop()||{}).col,pool=free.length?free:PAL.filter(c=>c!==lastC);return pool[Math.floor(Math.random()*pool.length)]};
-const DEF=(id,name)=>({id,name,nudge:0,vol:80,pan:0,mute:false,solo:false,tune:100,aton:false,spd:65,hum:25,amix:100,pitch:0,key:"c",rev:0,dly:0,dlon:true,ddiv:"8p",dfb:35,dtom:100,dpp:false,eq:[0,0,0,0,0,0,0],lvl:0,eqon:true,comp:0,shine:0,col:"",clips:[]});
+const DEF=(id,name)=>({id,name,nudge:0,vol:80,pan:0,mute:false,solo:false,tune:100,aton:false,spd:65,hum:25,amix:100,pitch:0,key:"c",rev:0,rvon:true,rtipo:"sala",rtam:45,rpre:0,rtom:100,dly:0,dlon:true,ddiv:"8p",dfb:35,dtom:100,dpp:false,eq:[0,0,0,0,0,0,0],lvl:0,eqon:true,comp:0,shine:0,col:"",clips:[]});
 const CID=()=>"c"+Date.now().toString(36)+Math.random().toString(36).slice(2,6);
 const CLIPF=(aid,start)=>({cid:CID(),aid,start,ti:0,to:0,fi:0,fo:0,nm:false,dn:false});
 const NEW=()=>({bpm:120,sel:"voz",m:{vol:90,low:0,high:0},tracks:[Object.assign(DEF("voz","Voz"),{rev:18,comp:25,col:pick([])})]});
@@ -244,26 +245,32 @@ async function prepare(c,skip){for(const t of S.tracks){if(t.id===skip)continue;
  proc[pkey(t,k)]=b;say(t.name+" pronta.")}}}
 const source=(t,k)=>(fx(t,k)&&proc[pkey(t,k)])||buf[k.aid];
 
+/* sons de sala: ruído que se apaga, diferente em cada tipo; sempre igual, para o ficheiro soar como ao ouvir */
+const SALAS={quarto:["Quarto",.3,1.2,4],sala:["Sala",.8,3,3],placa:["Placa",.8,3.5,2.4],catedral:["Catedral",2,6,2.2]};
+const rdur=t=>{const[,a,b]=SALAS[t.rtipo]||SALAS.sala;return a+(b-a)*t.rtam/100},irs={};
+function impulso(c,t){const k=t.rtipo+t.rtam+"@"+c.sampleRate;if(irs[k])return irs[k];const sr=c.sampleRate,D=rdur(t),N=Math.floor(sr*D),b=c.createBuffer(2,N,sr),exp=(SALAS[t.rtipo]||SALAS.sala)[3];let seed=7;const rnd=()=>(seed=(seed*16807)%2147483647)/2147483647*2-1;
+ for(let ch=0;ch<2;ch++){const d=b.getChannelData(ch);for(let i=0;i<N;i++){let v=rnd()*Math.pow(1-i/N,exp);if(t.rtipo==="catedral")v*=Math.min(1,i/(sr*.06));d[i]=v}
+  if(t.rtipo==="quarto")[7,11,17,23].forEach((ms,j)=>{const i=Math.floor(sr*(ms+ch*2)/1000);if(i<N)d[i]+=(j%2?-1:1)*(3-j*.5)})}
+ const ks=Object.keys(irs);if(ks.length>8)delete irs[ks[0]];return irs[k]=b}
 const dtime=t=>60/(S.bpm||90)*({"4":1,"8":.5,"8p":.75}[t.ddiv]||.75);
 /* tempo extra no fim do ficheiro para o eco não ser cortado */
-const cauda=()=>S.tracks.reduce((m,t)=>t.dlon&&t.dly&&t.dfb?Math.max(m,Math.min(8,dtime(t)*(1+Math.log(.02)/Math.log(t.dfb/100*.85)))):m,1.8);
+const cauda=()=>S.tracks.reduce((m,t)=>Math.max(m,t.rvon&&t.rev?rdur(t)+t.rpre/1000:0,t.dlon&&t.dly&&t.dfb?Math.min(8,dtime(t)*(1+Math.log(.02)/Math.log(t.dfb/100*.85))):0),1.8);
 function build(c){
  const f=(type,freq)=>{const b=c.createBiquadFilter();b.type=type;b.frequency.value=freq;return b};
  const lim=c.createDynamicsCompressor();lim.threshold.value=-3;lim.knee.value=0;lim.ratio.value=20;lim.attack.value=.003;lim.connect(c.destination);
  const mv=c.createGain(),ml=f("lowshelf",150),mh=f("highshelf",5000);ml.connect(mh).connect(mv).connect(lim);
- const ir=c.createBuffer(2,Math.floor(c.sampleRate*1.8),c.sampleRate);for(let ch=0;ch<2;ch++){const d=ir.getChannelData(ch);for(let i=0;i<d.length;i++)d[i]=(Math.random()*2-1)*Math.pow(1-i/d.length,3)}
- const verb=c.createConvolver();verb.buffer=ir;verb.connect(ml);
- const tracks=S.tracks.map(()=>{const n={in:c.createGain(),eq:FQ.map(v=>{const b=f("peaking",v);b.Q.value=1.2;return b}),lvl:c.createGain(),comp:c.createDynamicsCompressor(),hp:f("highpass",3000),sh:c.createWaveShaper(),shg:c.createGain(),out:c.createGain(),pan:c.createStereoPanner(),send:c.createGain(),ds:c.createGain(),dl:c.createDelay(2),lp:f("lowpass",18000),pl:c.createStereoPanner(),fbs:c.createGain(),fbx:c.createGain(),dl2:c.createDelay(2),lp2:f("lowpass",18000),pr:c.createStereoPanner(),fb2:c.createGain()};
+ const tracks=S.tracks.map(()=>{const n={in:c.createGain(),eq:FQ.map(v=>{const b=f("peaking",v);b.Q.value=1.2;return b}),lvl:c.createGain(),comp:c.createDynamicsCompressor(),hp:f("highpass",3000),sh:c.createWaveShaper(),shg:c.createGain(),out:c.createGain(),pan:c.createStereoPanner(),send:c.createGain(),ds:c.createGain(),dl:c.createDelay(2),lp:f("lowpass",18000),pl:c.createStereoPanner(),fbs:c.createGain(),fbx:c.createGain(),dl2:c.createDelay(2),lp2:f("lowpass",18000),pr:c.createStereoPanner(),fb2:c.createGain(),pre:c.createDelay(.5),verb:c.createConvolver(),rlp:f("lowpass",18000),c};
   const k=new Float32Array(1024);for(let i=0;i<1024;i++)k[i]=Math.tanh((i/512-1)*6);n.sh.curve=k;
   n.eq.reduce((a,b)=>a.connect(b),n.in).connect(n.lvl).connect(n.comp).connect(n.out);n.comp.connect(n.hp).connect(n.sh).connect(n.shg).connect(n.out);
-  n.out.connect(n.pan).connect(ml);n.pan.connect(n.send).connect(verb);n.pan.connect(n.ds).connect(n.dl);n.dl.connect(n.lp).connect(n.pl).connect(ml);n.lp.connect(n.fbs).connect(n.dl);
+  n.out.connect(n.pan).connect(ml);n.pan.connect(n.send).connect(n.pre).connect(n.verb).connect(n.rlp).connect(ml);n.pan.connect(n.ds).connect(n.dl);n.dl.connect(n.lp).connect(n.pl).connect(ml);n.lp.connect(n.fbs).connect(n.dl);
   /* ping-pong: a repetição passa pelo segundo atraso, à direita, e volta */
   n.lp.connect(n.fbx).connect(n.dl2);n.dl2.connect(n.lp2).connect(n.pr).connect(ml);n.lp2.connect(n.fb2).connect(n.dl);n.pr.pan.value=.85;return n});
  const click=c.createGain();click.gain.value=.35;click.connect(c.destination);
  const g={tracks,click,lim,mv,ml,mh};apply(g);return g}
 function apply(g){if(!g)return;const solo=S.tracks.some(t=>t.solo);g.mv.gain.value=S.m.vol/100;g.ml.gain.value=S.m.low;g.mh.gain.value=S.m.high;
  S.tracks.forEach((t,i)=>{const n=g.tracks[i];if(!n)return;n.eq.forEach((b,j)=>b.gain.value=t.eqon?t.eq[j]:0);n.lvl.gain.value=t.eqon?Math.pow(10,t.lvl/20):1;n.comp.threshold.value=-t.comp*.5;n.comp.ratio.value=1+t.comp/14;n.shg.gain.value=t.shine/300;
-  n.out.gain.value=(t.mute||(solo&&!t.solo))?0:t.vol/100;n.pan.pan.value=t.pan/100;n.send.gain.value=t.rev/100;n.ds.gain.value=t.dlon?t.dly/130:0;{const T=dtime(t),g2=t.dfb/100*.85,hz=1200*Math.pow(15,t.dtom/100);n.dl.delayTime.value=n.dl2.delayTime.value=T;n.lp.frequency.value=n.lp2.frequency.value=hz;n.fbs.gain.value=t.dpp?0:g2;n.fbx.gain.value=t.dpp?g2:0;n.fb2.gain.value=t.dpp?g2:0;n.pl.pan.value=t.dpp?-.85:0};;})}
+  n.out.gain.value=(t.mute||(solo&&!t.solo))?0:t.vol/100;n.pan.pan.value=t.pan/100;n.send.gain.value=t.rvon?t.rev/100:0;n.pre.delayTime.value=t.rpre/1000;n.rlp.frequency.value=900*Math.pow(20,t.rtom/100);
+  if(t.rvon&&t.rev){const k=t.rtipo+t.rtam;if(n.irk!==k){n.irk=k;n.verb.buffer=impulso(n.c,t)}}n.ds.gain.value=t.dlon?t.dly/130:0;{const T=dtime(t),g2=t.dfb/100*.85,hz=1200*Math.pow(15,t.dtom/100);n.dl.delayTime.value=n.dl2.delayTime.value=T;n.lp.frequency.value=n.lp2.frequency.value=hz;n.fbs.gain.value=t.dpp?0:g2;n.fbx.gain.value=t.dpp?g2:0;n.fb2.gain.value=t.dpp?g2:0;n.pl.pan.value=t.dpp?-.85:0};;})}
 function schedule(c,g,at,from,skip){const out=[];S.tracks.forEach((t,i)=>{if(t.id===skip)return;t.clips.forEach(k=>{if(!buf[k.aid])return;const b=source(t,k),C=cl(k),rel=st(t,k)-from;if(rel<0&&-rel>=C.len)return;
  const a=Math.max(0,-rel),when=at+Math.max(0,rel),base=ngain(k),fi=k.fi||0,fo=k.fo||0,q=v=>{v=Math.max(0,Math.min(1,v));return v*v},gf=x=>base*(fi?q(x/fi):1)*(fo?q((C.len-x)/fo):1),cg=c.createGain(),n=c.createBufferSource();
  n.buffer=b;n.connect(cg).connect(g.tracks[i].in);cg.gain.setValueAtTime(gf(a),when);
@@ -457,7 +464,7 @@ function card(l,t,i){const name=t.name,c=el("div",l,{className:"tc"+(anim?" in":
   toggle(m,"Exportar música",null,()=>{dots="";render();exportar("wav")});
   if(S.tracks.length>1)toggle(m,armed==="d"+t.id?"Confirmar apagar":"Apagar",null,()=>{if(rec||busy)return;if(armed!=="d"+t.id){armed="d"+t.id;render();return}halt();armed="";dots="";S.tracks=S.tracks.filter(z=>z!==t);if(S.sel===t.id)S.sel=S.tracks[0].id;commit();render()})}}}
 const TILES=[["tune","〰","Auto-Tune",0,100],["rev","▣","Reverb",0,100],["dly","◷","Delay",0,100],["eq","☰","EQ"],["comp","▮","Compressor",0,100],["pitch","⇅","Pitch",-12,12],["shine","✦","Brilho",0,100]];
-const PRESETS={"Voz Limpa":{tune:0,pitch:0,aton:false,dlon:true,rev:10,dly:0,eq:fromLMH(-4,1,3),comp:35,shine:15},"Trap Pesado":{aton:true,tune:100,spd:100,hum:0,amix:100,pitch:0,dlon:true,ddiv:"8p",rev:18,dly:22,eq:fromLMH(-3,0,5),comp:65,shine:35},"Melódico":{aton:true,tune:70,spd:45,hum:50,amix:100,pitch:0,dlon:true,rev:38,dly:25,eq:fromLMH(-2,0,3),comp:40,shine:20}};
+const PRESETS={"Voz Limpa":{tune:0,pitch:0,aton:false,dlon:true,rvon:true,rtipo:"quarto",rev:10,dly:0,eq:fromLMH(-4,1,3),comp:35,shine:15},"Trap Pesado":{aton:true,tune:100,spd:100,hum:0,amix:100,pitch:0,dlon:true,ddiv:"8p",rvon:true,rtipo:"placa",rev:18,dly:22,eq:fromLMH(-3,0,5),comp:65,shine:35},"Melódico":{aton:true,tune:70,spd:45,hum:50,amix:100,pitch:0,dlon:true,rvon:true,rtipo:"sala",rev:38,dly:25,eq:fromLMH(-2,0,3),comp:40,shine:20}};
 /* equalizador: curva e botões redondos */
 const eqSet=t=>t.eq.some(v=>v)||t.lvl;
 let eqCtx;
@@ -500,6 +507,14 @@ function delayPanel(V,t){const on=t.dlon&&t.dly>0,p=el("div",V,{className:"panel
  [["dfb","Repetições"],["dly","Mix"],["dtom","Tom"]].forEach(([key,nome])=>dial(g,nome,()=>t[key],n=>{if(n===t[key])return;t[key]=n;if(key==="dly")acender();apply(graph)},()=>commit(),pct));
  toggle(p,"Ping-pong: "+(t.dpp?"ligado":"desligado"),t.dpp,()=>{t.dpp=!t.dpp;commit();apply(graph);render()});
  const m=el("div",p,{className:"modos"});[["Curto","8",10,30,80,false],["Eco","4",45,35,70,false],["Trap","8p",40,28,45,true]].forEach(([nome,ddiv,dfb,dly,dtom,dpp])=>toggle(m,nome,on&&t.ddiv===ddiv&&t.dfb===dfb&&t.dly===dly&&t.dtom===dtom&&t.dpp===dpp,()=>{Object.assign(t,{dlon:true,ddiv,dfb,dly,dtom,dpp});commit();apply(graph);render()}))}
+function reverbPanel(V,t){const on=t.rvon&&t.rev>0,p=el("div",V,{className:"panel eq at"+(on?"":" off")}),h=el("div",p,{className:"eqh"});el("b",h,{textContent:"Reverb"});
+ const feito=()=>{commit();apply(graph);render()};
+ const sw=toggle(h,on?"Ligado":"Desligado",on,()=>{if(t.rvon&&t.rev>0)t.rvon=false;else{t.rvon=true;if(!t.rev)t.rev=25}feito()});
+ const tp=el("div",p,{className:"salas"});Object.entries(SALAS).forEach(([k,v])=>toggle(tp,v[0],t.rtipo===k,()=>{t.rtipo=k;t.rvon=true;if(!t.rev)t.rev=25;feito()}));
+ const g=el("div",p,{className:"dials"}),pct={min:0,max:100,passo:1,fmt:n=>n+"%",zero:0};
+ /* tamanho e mix refazem o som da sala só quando largas o botão */
+ [["rtam","Tamanho",pct],["rpre","Pré-atraso",{min:0,max:200,passo:5,fmt:n=>n+" ms",zero:0}],["rtom","Tom",pct],["rev","Mix",pct]].forEach(([key,nome,o])=>dial(g,nome,()=>t[key],n=>{if(n===t[key])return;t[key]=n;
+   if(key==="rev"&&n>0){t.rvon=true;p.classList.remove("off");sw.textContent="Ligado";sw.setAttribute("aria-pressed",true)}if(key==="rpre"||key==="rtom")apply(graph)},()=>{commit();apply(graph)},o))}
 function eqPanel(V,t){const p=el("div",V,{className:"panel eq"+(t.eqon?"":" off")}),h=el("div",p,{className:"eqh"});el("b",h,{textContent:"Equalizador"});
  const sw=toggle(h,t.eqon?"Ligado":"Desligado",t.eqon,()=>{t.eqon=!t.eqon;commit();apply(graph);render()});
  const svg=document.createElementNS("http://www.w3.org/2000/svg","svg");svg.setAttribute("viewBox","0 0 300 90");svg.setAttribute("class","curva");svg.setAttribute("aria-hidden","true");p.appendChild(svg);
@@ -513,9 +528,9 @@ function renderFx(){const V=$("fxv");V.textContent="";const t=cur(),inst=t.id===
  const tr=el("div",V,{className:"row"});S.tracks.forEach(x=>toggle(tr,x.name,x.id===t.id,()=>{S.sel=x.id;render()}));
  const tb=el("div",V,{className:"row"});["Voz","Mixagem","Master"].forEach(n=>toggle(tb,n,tab===n,()=>{tab=n;render()}));
  if(tab==="Voz"){const list=TILES.filter(a=>!inst||(a[0]!=="tune"&&a[0]!=="pitch"));if(!list.some(a=>a[0]===tile))tile="rev";
-  const g=el("div",V,{className:"tiles"});list.forEach(a=>{const b=toggle(g,"",tile===a[0],()=>{tile=a[0];render()});el("span",b,{textContent:a[1]});el("b",b,{textContent:a[2]});el("small",b,{textContent:a[0]==="eq"?(!t.eqon?"desligado":eqSet(t)?"ajustado":"neutro"):a[0]==="tune"?(tuning(t)?t.tune:"desligado"):a[0]==="dly"?(t.dlon&&t.dly?t.dly:"desligado"):t[a[0]]||"desligado"})});
+  const g=el("div",V,{className:"tiles"});list.forEach(a=>{const b=toggle(g,"",tile===a[0],()=>{tile=a[0];render()});el("span",b,{textContent:a[1]});el("b",b,{textContent:a[2]});el("small",b,{textContent:a[0]==="eq"?(!t.eqon?"desligado":eqSet(t)?"ajustado":"neutro"):a[0]==="tune"?(tuning(t)?t.tune:"desligado"):a[0]==="dly"?(t.dlon&&t.dly?t.dly:"desligado"):a[0]==="rev"?(t.rvon&&t.rev?t.rev:"desligado"):t[a[0]]||"desligado"})});
   const a=list.find(x=>x[0]===tile);let p;
-  if(tile==="eq")eqPanel(V,t);else if(tile==="tune")tunePanel(V,t);else if(tile==="dly")delayPanel(V,t);else{p=el("div",V,{className:"panel"});slider(p,a[2],t,a[0],a[3],a[4])}
+  if(tile==="eq")eqPanel(V,t);else if(tile==="tune")tunePanel(V,t);else if(tile==="dly")delayPanel(V,t);else if(tile==="rev")reverbPanel(V,t);else{p=el("div",V,{className:"panel"});slider(p,a[2],t,a[0],a[3],a[4])}
   if(!inst){el("b",V,{textContent:"Presets"});const pr=el("div",V,{className:"row"});Object.keys(PRESETS).forEach(n=>toggle(pr,n,null,()=>{if(rec||busy)return;Object.assign(t,PRESETS[n],{eq:PRESETS[n].eq.slice(),lvl:0,eqon:true});commit();apply(graph);render();say("Preset "+n+" aplicado a "+t.name+".");if(playing){halt();play()}}))}}
  else{const p=el("div",V,{className:"panel"});
   if(tab==="Mixagem"){slider(p,"Volume",t,"vol",0,100);slider(p,"Esq./Dir.",t,"pan",-100,100);slider(p,"Sincronia (ms)",t,"nudge",-300,300)}
