@@ -108,10 +108,13 @@ html,body{touch-action:pan-x pan-y}
 .painel{width:100%;max-width:520px;max-height:85vh;max-height:85dvh;overflow:auto;background:var(--card);border-radius:20px 20px 0 0;padding:16px 16px calc(16px + env(safe-area-inset-bottom,0px));display:flex;flex-direction:column;gap:8px}
 .painel h2{margin:8px 0 0;font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--mut)}
 .linha{display:flex;gap:6px}.linha .nome{flex:1;min-width:0;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.tres button{flex:1}
+button{-webkit-tap-highlight-color:transparent}#salvar,#expb{padding:8px 12px;font-size:13px}.exp{position:relative}#expm{right:0;top:calc(100% + 6px);z-index:40;min-width:110px}
 </style>
 <main>
 <div class="row">
  <button class="logo" id="logo" aria-label="Menu: músicas, exportar e opções"><svg width="34" height="28" viewBox="0 0 34 28" fill="none" stroke-linecap="round" aria-hidden="true"><path d="M3 3V25M3 14L13 4M3 14L13 25" stroke="#ff5a46" stroke-width="3.5"/><path d="M18 14v1M22 9v10M26 3v22M30 10v8" stroke="#f4f4f2" stroke-width="2"/></svg><div>KUB<small>studio</small></div><span aria-hidden="true">▾</span></button>
+ <button id="salvar">Guardar</button>
+ <div class="exp"><button id="expb" aria-expanded="false">Exportar</button><div id="expm" class="pop" hidden><button data-k="mp3">MP3</button><button data-k="wav">WAV</button></div></div>
 </div>
 <p id="msg" role="status" hidden></p>
 <div id="meter" hidden><i></i><span></span></div>
@@ -453,8 +456,7 @@ function renderEd(){const E=$("ed"),t=cur(),k=t&&curClip(),on=clipSel&&view==="s
  const x=ib(r,"x","Fechar edição",null,()=>{clipSel=false;render()});x.className="x"}
 function render(){$("studio").hidden=view!=="s";$("fxv").style.display=view==="f"?"flex":"none";$("fxv").hidden=view!=="f";view==="s"?renderStudio():renderFx();renderEd();placeEd();anim=false;head();btns()}
 function show(v){view=v;drawer=false;dots="";$("mix").setAttribute("aria-expanded",false);render()}
-async function renderMix(voz){await prepare(ctx||new OfflineAudioContext(1,1,44100));const sr=44100,skip=voz?"inst":undefined,o=new OfflineAudioContext(2,Math.ceil((len(skip)+1.8)*sr),sr),I=S.tracks.find(t=>t.id==="inst"),was=I&&I.solo;
- if(voz&&I)I.solo=false;const g=build(o);if(voz&&I)I.solo=was;schedule(o,g,0,0,skip);return o.startRendering()}
+async function renderMix(){await prepare(ctx||new OfflineAudioContext(1,1,44100));const sr=44100,o=new OfflineAudioContext(2,Math.ceil((len()+1.8)*sr),sr),g=build(o);schedule(o,g,0,0);return o.startRendering()}
 function wav(b){const sr=b.sampleRate,n=b.length,v=new DataView(new ArrayBuffer(44+n*4)),w=(p,s)=>[...s].forEach((c,i)=>v.setUint8(p+i,c.charCodeAt(0)));
  w(0,"RIFF");v.setUint32(4,36+n*4,true);w(8,"WAVEfmt ");v.setUint32(16,16,true);v.setUint16(20,1,true);v.setUint16(22,2,true);v.setUint32(24,sr,true);v.setUint32(28,sr*4,true);v.setUint16(32,4,true);v.setUint16(34,16,true);w(36,"data");v.setUint32(40,n*4,true);
  const L=b.getChannelData(0),R=b.getChannelData(1);for(let i=0;i<n;i++){v.setInt16(44+i*4,Math.max(-1,Math.min(1,L[i]))*32767,true);v.setInt16(46+i*4,Math.max(-1,Math.min(1,R[i]))*32767,true)}
@@ -475,8 +477,8 @@ $("mi").onclick=()=>{if(rec||busy)return;if(S.tracks.some(t=>t.id==="inst")&&arm
 const dl=window.claude&&window.claude.use?window.claude.use("downloads"):Promise.resolve({save:async({filename,data})=>{const a=document.createElement("a");a.href=URL.createObjectURL(data);a.download=filename;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),60000)}});
 const fname=()=>(lib.list.find(x=>x.id===lib.cur).name.replace(/[^\p{L}\p{N} _-]/gu,"").trim()||"kub-studio");
 async function guardar(data,filename){const d=await dl;if(!d){say("Guardar ficheiros não está disponível nesta vista. Abre o site no navegador.");return false}await d.save({filename,data});return true}
-async function exportar(kind){if(rec||busy)return;const voz=kind==="voz";if(!len(voz?"inst":undefined)){say(voz?"Ainda não há voz para exportar.":"Ainda não há áudio para exportar.");return}busy=true;halt();say("A preparar o ficheiro…");
- try{const b=await renderMix(voz),data=kind==="mp3"?await mp3(b):wav(b);if(await guardar(data,fname()+(voz?" voz":"")+(kind==="mp3"?".mp3":".wav")))say("Ficheiro exportado.")}
+async function exportar(kind){if(rec||busy)return;if(!len()){say("Ainda não há áudio para exportar.");return}busy=true;halt();say("A preparar o ficheiro…");
+ try{const b=await renderMix(),data=kind==="mp3"?await mp3(b):wav(b);if(await guardar(data,fname()+(kind==="mp3"?".mp3":".wav")))say("Ficheiro exportado.")}
  catch(e){say(e.message==="lame"?"Para criar o MP3 da primeira vez é preciso internet.":"O ficheiro não foi guardado. Tenta outra vez.")}busy=false}
 /* cópia do projeto num só ficheiro */
 const url64=b=>new Promise((ok,no)=>{const f=new FileReader();f.onload=()=>ok(f.result);f.onerror=no;f.readAsDataURL(b)});
@@ -498,10 +500,22 @@ function folha(on){const F=$("folha");F.hidden=!on;F.textContent="";if(!on){ren=
  toggle(P,"+ Nova música",null,()=>{let n=lib.list.length+1;while(lib.list.some(x=>x.name==="Música "+n))n++;const id="p"+Date.now();lib.list.push({id,name:"Música "+n});abrir(id)});
  sec("Gravação");toggle(P,"🎧 Ouvir-me nos auscultadores",mon,()=>{mon=!mon;try{localStorage.setItem("kubmon",mon?"1":"")}catch(e){}again();if(mon)say("Usa auscultadores, senão o som apita. Pode haver um pequeno atraso.")});
  toggle(P,"⟲ Repetir um trecho",!!loop,()=>{loop=loop?null:{a:pos,b:pos+8};folha(false);if(drawer)openDrawer(false);show("s");if(loop)say("Puxa as duas bolinhas vermelhas para escolher o trecho e toca em ▶.")});
- sec("Exportar");const x=el("div",P,{className:"linha tres"});[["mp3","MP3"],["wav","WAV"],["voz","Só a voz"]].forEach(([k,t])=>toggle(x,t,null,()=>{folha(false);exportar(k)}));
+ sec("Exportar");const x=el("div",P,{className:"linha tres"});[["mp3","MP3"],["wav","WAV"]].forEach(([k,t])=>toggle(x,t,null,()=>{folha(false);exportar(k)}));
  sec("Cópia do projeto");const y=el("div",P,{className:"linha tres"});toggle(y,"Guardar cópia",null,()=>{folha(false);copiaProjeto()});toggle(y,"Abrir cópia",null,()=>{folha(false);$("proj").value="";$("proj").click()});
  sec("Aplicação");toggle(P,"📲 Instalar no telemóvel",null,async()=>{folha(false);if(installer){installer.prompt();installer=null}else say("No Chrome, toca nos 3 pontos do navegador e em \"Adicionar ao ecrã principal\".")});
  toggle(P,"Fechar",null,()=>folha(false))}
+const expm=on=>{$("expm").hidden=!on;$("expb").setAttribute("aria-expanded",on)};
+$("expb").onclick=()=>{if(rec||busy)return;expm($("expm").hidden)};
+$("expm").onclick=e=>{const k=e.target.dataset.k;if(k){expm(false);exportar(k)}};
+$("salvar").onclick=()=>copiaProjeto();
+/* tocar fora de um menu ou da barra do áudio fecha-o; os números do tempo e a linha branca não fecham a barra */
+document.addEventListener("click",e=>{const path=e.composedPath().filter(n=>n.classList),em=f=>path.some(f);
+ if(!$("expm").hidden&&!em(n=>n.classList.contains("exp")))expm(false);
+ if(adding&&!em(n=>n.id==="menu"||n.id==="add"))menu(false);
+ let again=false;
+ if(dots&&!em(n=>n.classList.contains("pop")||n.classList.contains("dt"))){dots="";sub="";armed="";again=true}
+ if(clipSel&&!em(n=>["ed","ruler","ph","loopc"].includes(n.id)||/^w-/.test(n.id))){clipSel=false;again=true}
+ if(again)render()});
 $("logo").onclick=()=>{if(rec||busy)return;folha(true)};
 $("proj").onchange=()=>{const f=$("proj").files[0];if(f)abrirCopia(f)};
 addEventListener("beforeinstallprompt",e=>{e.preventDefault();installer=e});
